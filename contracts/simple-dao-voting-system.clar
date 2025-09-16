@@ -7,10 +7,13 @@
 (define-constant err-insufficient-tokens (err u105))
 (define-constant err-proposal-not-active (err u106))
 (define-constant err-invalid-proposal (err u107))
+(define-constant err-quorum-not-met (err u108))
 
 (define-data-var proposal-counter uint u0)
 (define-data-var min-proposal-threshold uint u1000)
 (define-data-var voting-period uint u1440)
+(define-data-var quorum-percentage uint u2500)
+(define-data-var total-token-supply uint u10000)
 
 (define-map proposals uint {
     id: uint,
@@ -68,6 +71,14 @@
     (var-get min-proposal-threshold)
 )
 
+(define-read-only (get-quorum-percentage)
+    (var-get quorum-percentage)
+)
+
+(define-read-only (get-total-token-supply)
+    (var-get total-token-supply)
+)
+
 (define-read-only (is-proposal-active (proposal-id uint))
     (match (map-get? proposals proposal-id)
         proposal (and 
@@ -81,6 +92,17 @@
 
 (define-read-only (has-voted (proposal-id uint) (voter principal))
     (is-some (map-get? votes { proposal-id: proposal-id, voter: voter }))
+)
+
+(define-read-only (calculate-quorum-threshold)
+    (/ (* (var-get total-token-supply) (var-get quorum-percentage)) u10000)
+)
+
+(define-read-only (is-quorum-met (proposal-id uint))
+    (match (map-get? proposals proposal-id)
+        proposal (>= (get total-tokens-voted proposal) (calculate-quorum-threshold))
+        false
+    )
 )
 
 (define-read-only (get-proposal-results (proposal-id uint))
@@ -109,6 +131,7 @@
 (define-public (mint-tokens (recipient principal) (amount uint))
     (begin
         (asserts! (is-eq tx-sender contract-owner) err-owner-only)
+        (var-set total-token-supply (+ (var-get total-token-supply) amount))
         (ok (map-set token-balances recipient 
             (+ (get-token-balance recipient) amount)
         ))
@@ -198,10 +221,12 @@
         (proposal (unwrap! (map-get? proposals proposal-id) err-not-found))
         (total-yes (get yes-votes proposal))
         (total-no (get no-votes proposal))
-        (proposal-passed (> total-yes total-no))
+        (quorum-met (is-quorum-met proposal-id))
+        (proposal-passed (and quorum-met (> total-yes total-no)))
     )
         (asserts! (>= stacks-block-height (get end-block proposal)) err-proposal-not-ended)
         (asserts! (not (get executed proposal)) err-proposal-ended)
+        (asserts! quorum-met err-quorum-not-met)
         
         (map-set proposals proposal-id (merge proposal {
             executed: true,
@@ -233,6 +258,13 @@
     (begin
         (asserts! (is-eq tx-sender contract-owner) err-owner-only)
         (ok (var-set min-proposal-threshold new-threshold))
+    )
+)
+
+(define-public (set-quorum-percentage (new-quorum uint))
+    (begin
+        (asserts! (is-eq tx-sender contract-owner) err-owner-only)
+        (ok (var-set quorum-percentage new-quorum))
     )
 )
 
@@ -275,6 +307,8 @@
             (yes-votes (get yes-votes proposal))
             (no-votes (get no-votes proposal))
             (total-voted (get total-tokens-voted proposal))
+            (quorum-threshold (calculate-quorum-threshold))
+            (quorum-met (is-quorum-met proposal-id))
         )
             (some {
                 yes-percentage: (if (> total-voted u0) 
@@ -286,7 +320,9 @@
                     u0
                 ),
                 total-participation: total-voted,
-                result: (> yes-votes no-votes)
+                quorum-threshold: quorum-threshold,
+                quorum-met: quorum-met,
+                result: (and quorum-met (> yes-votes no-votes))
             })
         )
         none

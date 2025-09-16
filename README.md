@@ -12,6 +12,7 @@ A decentralized autonomous organization (DAO) voting system built on Stacks bloc
 - 👥 **Member management** - Track DAO members and their participation
 - 🎯 **Delegation support** - Transfer tokens to delegate voting power
 - ⚡ **Emergency controls** - Owner can pause problematic proposals
+- 🎪 **Quorum requirements** - Minimum participation needed for valid proposals
 
 ## 🏗️ Architecture
 
@@ -78,6 +79,7 @@ clarinet check
 | `vote` | 🗳️ Vote on a proposal | `proposal-id`, `support` |
 | `execute-proposal` | ⚡ Execute a finished proposal | `proposal-id` |
 | `delegate-tokens` | 🤝 Delegate tokens to another address | `delegate`, `amount` |
+| `set-quorum-percentage` | 🎪 Set quorum threshold (owner only) | `new-quorum` |
 
 ### Read-Only Functions
 
@@ -89,6 +91,9 @@ clarinet check
 | `get-proposal-status` | 📊 Get proposal status | Status string |
 | `get-voting-power` | ⚡ Get voting power | Token balance |
 | `calculate-proposal-result` | 📈 Get proposal vote breakdown | Results object |
+| `get-quorum-percentage` | 🎪 Get current quorum threshold | Percentage |
+| `is-quorum-met` | ✅ Check if proposal meets quorum | Boolean |
+| `calculate-quorum-threshold` | 🎯 Get required quorum tokens | Token amount |
 
 ## 🎯 Example Workflow
 
@@ -96,12 +101,13 @@ clarinet check
 2. **Proposal**: Member with 1000+ tokens creates proposal  
 3. **Voting**: Members vote during the voting period (default 1440 blocks)
 4. **Execution**: Anyone can execute the proposal after voting ends
-5. **Results**: Proposal passes if yes-votes > no-votes
+5. **Results**: Proposal passes if yes-votes > no-votes AND quorum is met (25% participation)
 
 ## ⚙️ Configuration
 
 - **Voting Period**: `1440` blocks (adjustable by owner)
 - **Min Proposal Threshold**: `1000` tokens (adjustable by owner)
+- **Quorum Percentage**: `25%` (2500/10000, adjustable by owner)
 - **Initial Owner Tokens**: `10000` tokens
 
 ## 🧪 Testing
