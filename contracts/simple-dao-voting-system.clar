@@ -8,12 +8,16 @@
 (define-constant err-proposal-not-active (err u106))
 (define-constant err-invalid-proposal (err u107))
 (define-constant err-quorum-not-met (err u108))
+(define-constant err-invalid-category (err u109))
+(define-constant err-invalid-tenure-threshold (err u110))
 
 (define-data-var proposal-counter uint u0)
 (define-data-var min-proposal-threshold uint u1000)
 (define-data-var voting-period uint u1440)
 (define-data-var quorum-percentage uint u2500)
 (define-data-var total-token-supply uint u10000)
+(define-data-var tenure-weight-threshold uint u2880)
+(define-data-var tenure-weight-multiplier uint u150)
 
 (define-map proposals uint {
     id: uint,
@@ -41,6 +45,14 @@
     joined-at: uint,
     is-active: bool,
     total-votes-cast: uint
+})
+
+(define-map proposal-categories uint (string-ascii 50))
+
+(define-map category-stats (string-ascii 50) {
+    total-proposals: uint,
+    passed-proposals: uint,
+    total-votes: uint
 })
 
 (define-read-only (get-proposal (proposal-id uint))
@@ -73,6 +85,14 @@
 
 (define-read-only (get-quorum-percentage)
     (var-get quorum-percentage)
+)
+
+(define-read-only (get-tenure-weight-threshold)
+    (var-get tenure-weight-threshold)
+)
+
+(define-read-only (get-tenure-weight-multiplier)
+    (var-get tenure-weight-multiplier)
 )
 
 (define-read-only (get-total-token-supply)
@@ -268,6 +288,21 @@
     )
 )
 
+(define-public (set-tenure-weight-threshold (new-threshold uint))
+    (begin
+        (asserts! (is-eq tx-sender contract-owner) err-owner-only)
+        (ok (var-set tenure-weight-threshold new-threshold))
+    )
+)
+
+(define-public (set-tenure-weight-multiplier (new-multiplier uint))
+    (begin
+        (asserts! (is-eq tx-sender contract-owner) err-owner-only)
+        (asserts! (>= new-multiplier u100) err-invalid-tenure-threshold)
+        (ok (var-set tenure-weight-multiplier new-multiplier))
+    )
+)
+
 (define-read-only (get-proposal-status (proposal-id uint))
     (match (map-get? proposals proposal-id)
         proposal (let (
@@ -340,8 +375,111 @@
     )
 )
 
+(define-public (create-proposal-with-category (title (string-ascii 100)) (description (string-ascii 500)) (category (string-ascii 50)))
+    (let (
+        (proposal-id (+ (var-get proposal-counter) u1))
+        (proposer-balance (get-token-balance tx-sender))
+        (end-block (+ stacks-block-height (var-get voting-period)))
+        (current-stats (default-to { total-proposals: u0, passed-proposals: u0, total-votes: u0 } (map-get? category-stats category)))
+    )
+        (asserts! (>= proposer-balance (var-get min-proposal-threshold)) err-insufficient-tokens)
+        (asserts! (> (len category) u0) err-invalid-category)
+        (map-set proposals proposal-id {
+            id: proposal-id,
+            title: title,
+            description: description,
+            proposer: tx-sender,
+            start-block: stacks-block-height,
+            end-block: end-block,
+            yes-votes: u0,
+            no-votes: u0,
+            total-tokens-voted: u0,
+            executed: false,
+            passed: false
+        })
+        (map-set proposal-categories proposal-id category)
+        (map-set category-stats category (merge current-stats {
+            total-proposals: (+ (get total-proposals current-stats) u1)
+        }))
+        (var-set proposal-counter proposal-id)
+        (ok proposal-id)
+    )
+)
+
+(define-public (vote-with-weight (proposal-id uint) (support bool))
+    (let (
+        (voter tx-sender)
+        (voter-weight (calculate-voting-weight voter))
+        (proposal (unwrap! (map-get? proposals proposal-id) err-not-found))
+        (category (default-to "uncategorized" (map-get? proposal-categories proposal-id)))
+        (current-stats (default-to { total-proposals: u0, passed-proposals: u0, total-votes: u0 } (map-get? category-stats category)))
+    )
+        (asserts! (> voter-weight u0) err-insufficient-tokens)
+        (asserts! (is-proposal-active proposal-id) err-proposal-not-active)
+        (asserts! (not (has-voted proposal-id voter)) err-already-voted)
+
+        (map-set votes { proposal-id: proposal-id, voter: voter } {
+            vote: support,
+            tokens: voter-weight,
+            stacks-block-height: stacks-block-height
+        })
+
+        (map-set proposals proposal-id (merge proposal {
+            yes-votes: (if support
+                (+ (get yes-votes proposal) voter-weight)
+                (get yes-votes proposal)
+            ),
+            no-votes: (if support
+                (get no-votes proposal)
+                (+ (get no-votes proposal) voter-weight)
+            ),
+            total-tokens-voted: (+ (get total-tokens-voted proposal) voter-weight)
+        }))
+
+        (map-set category-stats category (merge current-stats {
+            total-votes: (+ (get total-votes current-stats) voter-weight)
+        }))
+
+        (match (map-get? members voter)
+            member (map-set members voter (merge member {
+                total-votes-cast: (+ (get total-votes-cast member) u1)
+            }))
+            (map-set members voter {
+                joined-at: stacks-block-height,
+                is-active: true,
+                total-votes-cast: u1
+            })
+        )
+
+        (ok true)
+    )
+)
+
 (define-read-only (get-voter-history (voter principal))
     (map-get? members voter)
+)
+
+(define-read-only (get-proposal-category (proposal-id uint))
+    (map-get? proposal-categories proposal-id)
+)
+
+(define-read-only (get-category-stats (category (string-ascii 50)))
+    (map-get? category-stats category)
+)
+
+(define-read-only (calculate-voting-weight (voter principal))
+    (match (map-get? members voter)
+        member (let (
+            (tenure-blocks (- stacks-block-height (get joined-at member)))
+            (threshold (var-get tenure-weight-threshold))
+        )
+            (if (>= tenure-blocks threshold)
+                (/ (* (get-token-balance voter) (var-get tenure-weight-multiplier)) u100)
+                (get-token-balance voter)
+            )
+        )
+        (get-token-balance voter)
+    )
 )
 
 (begin
