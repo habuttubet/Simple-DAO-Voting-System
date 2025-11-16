@@ -11,6 +11,9 @@
 (define-constant err-invalid-category (err u109))
 (define-constant err-invalid-tenure-threshold (err u110))
 
+(define-constant err-not-proposer (err u111))
+(define-constant err-cannot-cancel (err u112))
+
 (define-data-var proposal-counter uint u0)
 (define-data-var min-proposal-threshold uint u1000)
 (define-data-var voting-period uint u1440)
@@ -254,6 +257,23 @@
         }))
         
         (ok proposal-passed)
+    )
+)
+
+(define-public (cancel-proposal (proposal-id uint))
+    (let (
+        (proposal (unwrap! (map-get? proposals proposal-id) err-not-found))
+        (proposer (get proposer proposal))
+        (start-block (get start-block proposal))
+    )
+        (asserts! (is-eq tx-sender proposer) err-not-proposer)
+        (asserts! (< stacks-block-height start-block) err-cannot-cancel)
+        (map-set proposals proposal-id (merge proposal {
+            end-block: stacks-block-height,
+            executed: true,
+            passed: false
+        }))
+        (ok true)
     )
 )
 
