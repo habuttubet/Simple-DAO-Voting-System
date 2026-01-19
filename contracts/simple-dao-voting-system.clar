@@ -13,6 +13,7 @@
 
 (define-constant err-not-proposer (err u111))
 (define-constant err-cannot-cancel (err u112))
+(define-constant err-no-bounty (err u113))
 
 (define-data-var proposal-counter uint u0)
 (define-data-var min-proposal-threshold uint u1000)
@@ -500,6 +501,52 @@
         )
         (get-token-balance voter)
     )
+)
+
+(define-map proposal-bounties uint uint)
+
+(define-public (add-bounty (proposal-id uint) (amount uint))
+    (let (
+        (current-bounty (default-to u0 (map-get? proposal-bounties proposal-id)))
+        (sender-balance (get-token-balance tx-sender))
+    )
+        (asserts! (is-proposal-active proposal-id) err-proposal-not-active)
+        (asserts! (>= sender-balance amount) err-insufficient-tokens)
+        
+        (map-set token-balances tx-sender (- sender-balance amount))
+        (map-set token-balances (as-contract tx-sender) 
+            (+ (get-token-balance (as-contract tx-sender)) amount)
+        )
+        
+        (ok (map-set proposal-bounties proposal-id (+ current-bounty amount)))
+    )
+)
+
+(define-public (claim-bounty (proposal-id uint))
+    (let (
+        (proposal (unwrap! (map-get? proposals proposal-id) err-not-found))
+        (bounty (default-to u0 (map-get? proposal-bounties proposal-id)))
+        (proposer (get proposer proposal))
+    )
+        (asserts! (get executed proposal) err-proposal-not-ended)
+        (asserts! (get passed proposal) err-invalid-proposal)
+        (asserts! (> bounty u0) err-no-bounty)
+        (asserts! (is-eq tx-sender proposer) err-not-proposer)
+        
+        (map-set token-balances (as-contract tx-sender) 
+            (- (get-token-balance (as-contract tx-sender)) bounty)
+        )
+        (map-set token-balances proposer 
+            (+ (get-token-balance proposer) bounty)
+        )
+        
+        (map-delete proposal-bounties proposal-id)
+        (ok bounty)
+    )
+)
+
+(define-read-only (get-proposal-bounty (proposal-id uint))
+    (default-to u0 (map-get? proposal-bounties proposal-id))
 )
 
 (begin
