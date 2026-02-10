@@ -13,6 +13,7 @@
 
 (define-constant err-not-proposer (err u111))
 (define-constant err-cannot-cancel (err u112))
+(define-constant err-list-mismatch (err u113))
 (define-constant err-no-bounty (err u113))
 
 (define-data-var proposal-counter uint u0)
@@ -547,6 +548,17 @@
 
 (define-read-only (get-proposal-bounty (proposal-id uint))
     (default-to u0 (map-get? proposal-bounties proposal-id))
+)
+
+(define-private (batch-vote-helper (proposal-id uint) (support bool))
+    (vote proposal-id support)
+)
+
+(define-public (batch-vote (proposal-ids (list 10 uint)) (supports (list 10 bool)))
+    (begin
+        (asserts! (is-eq (len proposal-ids) (len supports)) err-list-mismatch)
+        (ok (map batch-vote-helper proposal-ids supports))
+    )
 )
 
 (begin
